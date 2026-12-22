@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Cucina</title>
+<link rel="manifest" href="manifest.json">
+<style>
+body{margin:0;padding:20px;background:#FFF4F2;color:#3A2418;font:16px/1.4 ui-rounded,system-ui,sans-serif}
+h1{color:#B0245F;margin:0 0 12px}h2{color:#2459B8;font-size:18px}
+input,select,button{box-sizing:border-box;width:100%;min-height:48px;margin:5px 0;padding:0 12px;border-radius:14px;border:2px solid #D6E8FF;background:#fff;color:#3A2418;font:inherit}
+button{border:0;background:#B0245F;color:#fff;font-weight:700}
+.blue{background:#2459B8}.soft{background:#D6E8FF;color:#3A2418}
+.item{background:#fff;border-radius:16px;padding:12px;margin:8px 0}
+.row{display:flex;gap:8px}
+video{width:100%;border-radius:16px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<h1>Cucina</h1>
+<p id="msg" aria-live="polite"></p>
+<form id="login" hidden>
+  <input id="email" type="email" autocomplete="username" placeholder="E-mail" aria-label="E-mail" required>
+  <input id="pass" type="password" autocomplete="current-password" placeholder="Mot de passe (8 caractères minimum)" aria-label="Mot de passe" minlength="8" required>
+  <button>Me connecter</button>
+  <button type="button" id="signup" class="soft">Créer mon compte</button>
+</form>
+<main id="app" hidden>
+  <button id="scan" class="blue">Scanner un produit</button>
+  <video id="video" playsinline muted hidden></video>
+  <button id="manual" class="soft">Ajouter à la main</button>
+  <form id="add" hidden>
+    <input id="nom" placeholder="Nom du produit" aria-label="Nom du produit" required>
+    <div class="row">
+      <input id="qte" type="number" inputmode="decimal" min="0" step="any" value="1" aria-label="Quantité" required>
+      <select id="unite" aria-label="Unité"><option>pièce</option><option>g</option><option>kg</option><option>cl</option><option>L</option></select>
+    </div>
+    <select id="lieu" aria-label="Emplacement"><option value="frigo">Frigo</option><option value="placard">Placard</option><option value="congelateur">Congélateur</option></select>
+    <label>Date de péremption (facultative)<input id="date" type="date"></label>
+    <select id="type" aria-label="Type de date"><option value="DLC">À consommer jusqu’au</option><option value="DDM">De préférence avant</option></select>
+    <button>Enregistrer</button>
+    <button type="button" id="cancel" class="soft">Annuler</button>
+  </form>
+  <h2>Mon stock</h2>
+  <div id="list"></div>
+  <button id="logout" class="soft">Me déconnecter</button>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@zxing/browser@0.1.5/umd/zxing-browser.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const db = supabase.createClient('https://cqysbppadcyoiqzfyket.supabase.co','sb_publishable_OQCt1UbhTT79GzoiTIcUow_QF6ZCkTZ');
+const say = t => $('msg').textContent = t;
+let foyer, code = null, marque = null, controls, scanning = false;
+
+async function show(session) {
+  $('login').hidden = !!session;
+  $('app').hidden = true;
+  if (!session) return;
+  const { data, error } = await db.from('membres').select('foyer_id').eq('user_id', session.user.id).single();
+  if (error) return say('Foyer introuvable : ' + error.message);
+  foyer = data.foyer_id;
+  $('app').hidden = false;
+  load();
+}
+async function auth(method) {
+  if (!$('login').reportValidity()) return;
+  say('Un instant…');
+  const { data, error } = await db.auth[method]({ email: $('email').value, password: $('pass').value });
+  if (error) return say('Erreur : ' + error.message);
+  if (!data.session) return say('Compte à confirmer : désactivez « Confirm email » dans Supabase.');
+  say('');
+  show(data.session);
+}
+$('login').onsubmit = e => { e.preventDefault(); auth('signInWithPassword'); };
+$('signup').onclick = () => auth('signUp');
+$('logout').onclick = async () => { await db.auth.signOut(); show(null); };
+
+function openForm(nom) {
+  $('add').reset();
+  $('nom').value = nom;
+  $('add').hidden = false;
+  $('add').scrollIntoView();
+}
+function stopScan() {
+  scanning = false;
+  if (controls) controls.stop();
+  controls = null;
+  $('video').hidden = true;
+  $('scan').textContent = 'Scanner un produit';
+}
+$('manual').onclick = () => { stopScan(); code = marque = null; openForm(''); };
+$('cancel').onclick = () => $('add').hidden = true;
+$('scan').onclick = async () => {
+  if (scanning) return stopScan();
+  scanning = true;
+  $('add').hidden = true;
+  $('video').hidden = false;
+  $('scan').textContent = 'Arrêter le scan';
+  try {
+    let done = false;
+    const c = await new ZXingBrowser.BrowserMultiFormatReader().decodeFromConstraints(
+      { video: { facingMode: 'environment' } }, $('video'),
+      (found, err, ctl) => {
+        if (!found || done || !scanning) return;
+        done = true; ctl.stop(); stopScan(); lookup(found.getText());
+      });
+    if (scanning) controls = c; else c.stop();
+  } catch (e) { stopScan(); say('Caméra inaccessible : ' + e.message); }
+};
+async function lookup(c) {
+  code = c; marque = null;
+  say('Recherche du produit…');
+  let nom = '';
+  const known = await db.from('produits').select('nom,marque').eq('code_barres', c).maybeSingle();
+  if (known.data) ({ nom, marque } = known.data);
+  else try {
+    const r = await fetch('https://world.openfoodfacts.org/api/v2/product/' + encodeURIComponent(c) + '.json?fields=product_name,brands');
+    const p = (await r.json()).product;
+    if (p) { nom = p.product_name || ''; marque = p.brands || null; }
+  } catch (e) {}
+  say(nom ? '' : 'Produit non trouvé : saisissez son nom.');
+  openForm(nom);
+}
+$('add').onsubmit = async e => {
+  e.preventDefault();
+  const button = e.submitter;
+  button.disabled = true;
+  const row = { foyer_id: foyer, code_barres: code, nom: $('nom').value.trim(), marque };
+  const p = await (code
+    ? db.from('produits').upsert(row, { onConflict: 'foyer_id,code_barres' })
+    : db.from('produits').insert(row)).select('id').single();
+  const res = p.error ? p : await db.from('stock').insert({
+    foyer_id: foyer, produit_id: p.data.id, emplacement: $('lieu').value,
+    quantite: $('qte').value, unite: $('unite').value,
+    date_peremption: $('date').value || null, type_date: $('date').value ? $('type').value : null });
+  button.disabled = false;
+  if (res.error) return say('Erreur : ' + res.error.message);
+  $('add').hidden = true;
+  say(row.nom + ' ajouté.');
+  load();
+};
+function when(item) {
+  if (!item.date_peremption) return '';
+  const days = Math.round((new Date(item.date_peremption + 'T00:00') - new Date().setHours(0,0,0,0)) / 86400000);
+  if (days < 0) return item.type_date === 'DLC' ? 'Date dépassée : à jeter' : 'Date dépassée : à vérifier';
+  return days === 0 ? 'Dernier jour' : 'Dans ' + days + (days > 1 ? ' jours' : ' jour');
+}
+async function load() {
+  const { data, error } = await db.from('stock').select('*, produits(nom)')
+    .eq('statut', 'en_stock').order('date_peremption', { nullsFirst: false });
+  if (error) return say('Erreur : ' + error.message);
+  $('list').replaceChildren(...data.map(item => {
+    const div = document.createElement('div');
+    div.className = 'item';
+    const title = document.createElement('strong');
+    title.textContent = item.produits.nom;
+    const info = document.createElement('div');
+    info.textContent = [item.quantite + ' ' + item.unite, item.emplacement === 'congelateur' ? 'congélateur' : item.emplacement, when(item)].filter(Boolean).join(', ');
+    const row = document.createElement('div');
+    row.className = 'row';
+    for (const [label, action, cls] of [['Consommé','consomme','blue'], ['Jeté','jete','soft']]) {
+      const b = document.createElement('button');
+      b.textContent = label; b.className = cls;
+      b.onclick = () => remove(item, action);
+      row.append(b);
+    }
+    div.append(title, info, row);
+    return div;
+  }));
+  if (!data.length) $('list').textContent = 'Votre stock est vide. Scannez un premier produit.';
+}
+async function remove(item, action) {
+  const up = await db.from('stock').update({ statut: action }).eq('id', item.id).eq('statut', 'en_stock').select('id');
+  if (up.error) return say('Erreur : ' + up.error.message);
+  if (up.data.length) {
+    const m = await db.from('mouvements').insert({ foyer_id: foyer, stock_id: item.id, action, quantite: item.quantite });
+    if (m.error) say('Erreur : ' + m.error.message);
+  }
+  load();
+}
+db.auth.getSession().then(({ data }) => show(data.session));
+</script>
+</body>
+</html>
