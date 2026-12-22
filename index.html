@@ -15,6 +15,11 @@ button{border:0;background:#B0245F;color:#fff;font-weight:700}
 .item{background:#fff;border-radius:16px;padding:12px;margin:8px 0}
 .row{display:flex;gap:8px}
 video{width:100%;border-radius:16px}
+textarea{box-sizing:border-box;width:100%;padding:12px;border-radius:14px;border:2px solid #D6E8FF;font:inherit}
+#cook{position:fixed;inset:0;overflow:auto;background:#FFF4F2;padding:max(20px,env(safe-area-inset-top)) 20px 30px}
+#ctext{font-size:28px;background:#fff;border-radius:20px;padding:20px}
+#clock{font-size:52px;font-weight:700;text-align:center;color:#2459B8}
+button:disabled{opacity:.4}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -45,10 +50,27 @@ video{width:100%;border-radius:16px}
   </form>
   <div class="row"><button id="all">Recettes</button><button id="quick" class="soft">J’ai 15 minutes</button></div>
   <div id="recipes" aria-live="polite"></div>
+  <form id="mine" hidden>
+    <input id="rtitle" placeholder="Nom de la recette" aria-label="Nom de la recette" required>
+    <label>Durée en minutes<input id="rtime" type="number" min="1" required></label>
+    <label>Ingrédients pour 2, un par ligne<textarea id="rings" rows="5" placeholder="200 g pâtes"></textarea></label>
+    <label>Étapes, une par ligne<textarea id="rsteps" rows="6" placeholder="Faites cuire les pâtes 10 min"></textarea></label>
+    <button id="rsave">Enregistrer la recette</button>
+    <button type="button" id="rcancel" class="soft">Annuler</button>
+    <button type="button" id="del" class="soft">Supprimer</button>
+  </form>
   <h2>Mon stock</h2>
   <div id="list"></div>
   <button id="logout" class="soft">Me déconnecter</button>
 </main>
+<section id="cook" hidden>
+  <button id="quit" class="soft">Quitter</button>
+  <h2 id="ctitle"></h2><p id="cnum"></p><p id="ctext"></p>
+  <label>Minuteur (minutes)<input id="mins" type="number" min="1"></label>
+  <button id="go" class="blue">Lancer le minuteur</button>
+  <div id="clock" role="status"></div>
+  <button id="next">Étape suivante</button><button id="prev" class="soft">Étape précédente</button>
+</section>
 <script src="https://cdn.jsdelivr.net/npm/@zxing/browser@0.1.5/umd/zxing-browser.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script>
@@ -163,42 +185,160 @@ const ING = {
   riz:['Riz','riz'], hache:['Viande hachée','viande hachee','boeuf hache','steak hache','hache']
 };
 const R = [
- ['Pâtes carbonara',20,'pates lardons oeufs fromage','Faites cuire les pâtes.|Dorez les lardons à la poêle.|Mélangez 2 jaunes d’œufs, 1 œuf, le fromage et du poivre.|Hors du feu, mélangez le tout avec un peu d’eau de cuisson.'],
- ['Pâtes aux champignons',25,'pates champignons creme','Faites cuire les pâtes.|Dorez les champignons émincés.|Ajoutez la crème, salez, poivrez, puis mélangez.'],
- ['Ratatouille',30,'courgette aubergine poivron tomate oignon','Coupez tous les légumes en petits dés.|Faites revenir l’oignon et le poivron, puis l’aubergine et la courgette.|Ajoutez les tomates et laissez mijoter à couvert.'],
- ['Nouilles à la thaï',20,'nouilles oeufs soja oignon','Faites cuire les nouilles.|Faites revenir l’oignon, puis brouillez les œufs.|Ajoutez les nouilles et la sauce soja, puis sautez 2 minutes.'],
- ['Pâtes crémeuses à la charcuterie',15,'pates charcuterie creme','Faites cuire les pâtes.|Dorez la charcuterie en lamelles.|Ajoutez la crème et les pâtes.'],
- ['Croque-monsieur',15,'painmie charcuterie fromage','Garnissez le pain de charcuterie et de fromage.|Faites dorer à l’Air Fryer en surveillant.'],
- ['Quiche à la charcuterie',30,'pate charcuterie oeufs creme','Étalez la pâte dans un moule.|Ajoutez la charcuterie, puis 3 œufs battus avec la crème.|Enfournez à 200 °C jusqu’à ce que le centre soit pris.'],
- ['Poulet au curry',30,'poulet curry creme riz oignon','Lancez la cuisson du riz.|Faites revenir l’oignon et le poulet en dés.|Ajoutez curry et crème, et mijotez jusqu’à ce que le poulet ne soit plus rose.'],
- ['Spaghettis bolognaise',30,'pates hache tomate oignon','Faites revenir l’oignon, puis la viande jusqu’à cuisson complète.|Ajoutez la tomate et laissez mijoter.|Faites cuire les pâtes.']
+ ['Pâtes carbonara',20,'200 g Pâtes|150 g Lardons|3 Œufs|50 g Fromage râpé','Faites cuire les pâtes 10 min.|Dorez les lardons 5 min.|Mélangez 2 jaunes, 1 œuf, le fromage et du poivre.|Hors du feu, mélangez le tout avec un peu d’eau de cuisson.'],
+ ['Pâtes aux champignons',25,'200 g Pâtes|250 g Champignons|20 cl Crème','Faites cuire les pâtes 10 min.|Dorez les champignons émincés 8 min.|Ajoutez la crème, assaisonnez et mélangez.'],
+ ['Ratatouille',30,'1 Courgette|1 Aubergine|1 Poivron|400 g Tomates|1 Oignon','Coupez les légumes en petits dés.|Faites revenir l’oignon et le poivron, puis l’aubergine et la courgette, 8 min.|Ajoutez les tomates et laissez mijoter 15 min à couvert.'],
+ ['Nouilles à la thaï',20,'150 g Nouilles|2 Œufs|3 cl Sauce soja|1 Oignon','Faites cuire les nouilles comme indiqué sur le paquet.|Faites revenir l’oignon, puis brouillez les œufs.|Ajoutez nouilles et sauce soja, puis sautez 2 min.'],
+ ['Pâtes crémeuses à la charcuterie',15,'200 g Pâtes|100 g Charcuterie|20 cl Crème','Faites cuire les pâtes 10 min.|Dorez la charcuterie en lamelles 3 min.|Ajoutez la crème et les pâtes.'],
+ ['Croque-monsieur',15,'4 Pain de mie|80 g Charcuterie|60 g Fromage râpé','Garnissez le pain de charcuterie et de fromage.|Dorez à l’Air Fryer environ 6 min en surveillant.'],
+ ['Quiche à la charcuterie',30,'1 Pâte brisée|150 g Charcuterie|3 Œufs|20 cl Crème','Étalez la pâte dans un moule.|Ajoutez la charcuterie, puis les œufs battus avec la crème.|Enfournez à 200 °C environ 22 min, jusqu’à ce que le centre soit pris.'],
+ ['Poulet au curry',30,'300 g Poulet|1 Curry|20 cl Crème|150 g Riz|1 Oignon','Lancez la cuisson du riz.|Faites revenir l’oignon et le poulet en dés 8 min.|Ajoutez curry et crème, mijotez 10 min : le poulet ne doit plus être rose.'],
+ ['Spaghettis bolognaise',30,'200 g Pâtes|250 g Viande hachée|300 g Tomates|1 Oignon','Faites revenir l’oignon, puis la viande jusqu’à cuisson complète.|Ajoutez la tomate et mijotez 15 min.|Faites cuire les pâtes 10 min.']
 ];
-let stock = [];
-function suggest(max = 30, only = null) {
-  const usable = stock.filter(i => !(i.type_date === 'DLC' && when(i).startsWith('Date dépassée')));
-  const match = (name, k) => ING[k].slice(1).some(w => new RegExp('\\b' + w).test(norm(name)));
-  const found = R.map(([title, min, ings, steps]) => {
-    const keys = ings.split(' ');
-    const have = keys.filter(k => usable.some(i => match(i.produits.nom, k)));
-    return { title, min, keys, have, steps, missing: keys.filter(k => !have.includes(k)) };
-  }).filter(r => r.min <= max && (!only || r.keys.some(k => match(only, k))))
-    .sort((a, b) => a.missing.length - b.missing.length || b.have.length - a.have.length);
-  $('recipes').replaceChildren(...found.map(r => {
-    const d = document.createElement('details');
-    d.className = 'item';
-    const t = document.createElement('summary');
-    t.textContent = r.title + ', ' + r.min + ' min. ' + (r.missing.length ? 'Il manque : ' + r.missing.map(k => ING[k][0]).join(', ') : 'Tout est là !');
-    const need = document.createElement('p');
-    need.textContent = 'Pour 2 : ' + r.keys.map(k => ING[k][0]).join(', ');
-    const ol = document.createElement('ol');
-    for (const step of r.steps.split('|')) ol.appendChild(document.createElement('li')).textContent = step;
-    d.append(t, need, ol);
-    return d;
-  }));
-  if (!found.length) $('recipes').textContent = 'Pas encore de recette pour ce produit.';
-  $('recipes').scrollIntoView();
+let stock = [], recipes = [], seeding, editing = null, last = [30, null], cook = null, step = 0, endAt = 0, tick, audio, lock;
+async function seed() {
+  const { count, error } = await db.from('recettes').select('id', { count: 'exact', head: true }).eq('foyer_id', foyer);
+  if (error) throw error;
+  if (count) return;
+  const rows = [], ings = [];
+  for (const [titre, temps_min, list, steps] of R) {
+    const id = crypto.randomUUID();
+    rows.push({ id, foyer_id: foyer, titre, temps_min, etapes: steps.split('|') });
+    for (const line of list.split('|')) ings.push({ recette_id: id, ...parse(line) });
+  }
+  const a = await db.from('recettes').insert(rows);
+  if (a.error) throw a.error;
+  const b = await db.from('ingredients').insert(ings);
+  if (b.error) { await db.from('recettes').delete().in('id', rows.map(r => r.id)); throw b.error; }
 }
-$('all').onclick = () => suggest();
+function parse(line) {
+  const m = line.trim().match(/^(\d+(?:[.,]\d+)?)\s*(?:(g|kg|ml|cl|l)\s+)?(?:de |d’|d')?(.+)$/i);
+  return m ? { quantite: Number(m[1].replace(',', '.')), unite: m[2] || null, nom: m[3] } : { quantite: null, unite: null, nom: line.trim() };
+}
+const text = i => [i.quantite, i.unite, i.nom].filter(x => x !== null).join(' ');
+function match(product, ing) {
+  const n = norm(ing);
+  const group = Object.values(ING).find(g => g.some(w => norm(w).replace(/s$/, '') === n.replace(/s$/, '')));
+  const words = group ? group.slice(1) : [n.replace(/s$/, '')];
+  return words.some(w => new RegExp('\\b' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).test(norm(product)));
+}
+function el(tag, content, parent, cls) {
+  const e = document.createElement(tag);
+  e.textContent = content;
+  if (cls) e.className = cls;
+  if (parent) parent.append(e);
+  return e;
+}
+async function suggest(max = 30, only = null, scroll = true) {
+  last = [max, only];
+  try { await (seeding ||= seed().finally(() => seeding = null)); }
+  catch (e) { return say('Erreur : ' + e.message); }
+  const { data, error } = await db.from('recettes').select('*, ingredients(*), avis_recettes(*)').order('titre');
+  if (error) return say('Erreur : ' + error.message);
+  const usable = stock.filter(i => !(i.type_date === 'DLC' && when(i).startsWith('Date dépassée')));
+  recipes = data.map(r => ({ ...r, avis: r.avis_recettes[0] || {},
+    missing: r.ingredients.filter(g => !usable.some(i => match(i.produits.nom, g.nom))) }));
+  const found = recipes.filter(r => (max === null || r.temps_min <= max) && (!only || r.ingredients.some(g => match(only, g.nom))))
+    .sort((a, b) => !!a.avis.pas_envie - !!b.avis.pas_envie || !!b.avis.favori - !!a.avis.favori || a.missing.length - b.missing.length);
+  $('recipes').replaceChildren();
+  el('button', '+ Ajouter ma recette', $('recipes'), 'blue').onclick = () => edit(null);
+  for (const r of found) {
+    const d = el('details', '', $('recipes'), 'item');
+    el('summary', (r.avis.favori ? '♥ ' : '') + r.titre + ', ' + r.temps_min + ' min. ' + (r.avis.pas_envie ? 'Écartée' : r.missing.length ? 'Il manque : ' + r.missing.map(g => g.nom).join(', ') : 'Tout est là !'), d);
+    const ul = el('ul', '', d);
+    for (const g of r.ingredients) el('li', text(g), ul);
+    el('button', 'Cuisiner', d).onclick = () => start(r);
+    el('button', r.avis.favori ? 'Retirer des favoris' : '♥ Ajouter aux favoris', d, 'soft').onclick = () => opinion(r, { favori: !r.avis.favori });
+    el('button', r.avis.pas_envie ? 'Proposer à nouveau' : 'Pas envie', d, 'soft').onclick = () => opinion(r, { pas_envie: !r.avis.pas_envie });
+    el('button', 'Modifier', d, 'soft').onclick = () => edit(r);
+  }
+  if (!found.length) el('p', 'Aucune recette trouvée. Ajoutez la vôtre.', $('recipes'));
+  if (scroll) $('recipes').scrollIntoView();
+}
+async function opinion(r, change) {
+  const { error } = await db.from('avis_recettes').upsert({ foyer_id: foyer, recette_id: r.id, favori: !!r.avis.favori, pas_envie: !!r.avis.pas_envie, ...change });
+  if (error) return say('Erreur : ' + error.message);
+  suggest(...last, false);
+}
+function edit(r) {
+  editing = r;
+  $('mine').reset();
+  $('rtitle').value = r ? r.titre : '';
+  $('rtime').value = r ? r.temps_min : 20;
+  $('rings').value = r ? r.ingredients.map(text).join('\n') : '';
+  $('rsteps').value = r ? r.etapes.join('\n') : '';
+  $('del').hidden = !r;
+  $('del').textContent = 'Supprimer';
+  $('mine').hidden = false;
+  $('mine').scrollIntoView();
+}
+const lines = id => $(id).value.split('\n').map(x => x.trim()).filter(Boolean);
+$('mine').onsubmit = async e => {
+  e.preventDefault();
+  const list = lines('rings'), etapes = lines('rsteps');
+  if (!list.length || !etapes.length) return say('Ajoutez au moins un ingrédient et une étape.');
+  $('rsave').disabled = true;
+  const id = editing ? editing.id : crypto.randomUUID();
+  const row = { id, foyer_id: foyer, titre: $('rtitle').value.trim(), temps_min: Number($('rtime').value), etapes };
+  let res = await (editing ? db.from('recettes').update(row).eq('id', id) : db.from('recettes').insert(row));
+  if (!res.error) res = await db.from('ingredients').insert(list.map(l => ({ recette_id: id, ...parse(l) })));
+  if (!res.error && editing) res = await db.from('ingredients').delete().in('id', editing.ingredients.map(g => g.id));
+  $('rsave').disabled = false;
+  if (res.error) return say('Erreur : ' + res.error.message);
+  $('mine').hidden = true;
+  say('Recette enregistrée.');
+  suggest(null);
+};
+$('rcancel').onclick = () => $('mine').hidden = true;
+$('del').onclick = async () => {
+  if ($('del').textContent === 'Supprimer') return $('del').textContent = 'Toucher encore pour confirmer';
+  const { error } = await db.from('recettes').delete().eq('id', editing.id);
+  if (error) return say('Erreur : ' + error.message);
+  $('mine').hidden = true;
+  suggest(null);
+};
+function stopTimer() { clearInterval(tick); endAt = 0; }
+function draw() {
+  stopTimer();
+  const s = cook.etapes[step];
+  $('ctitle').textContent = cook.titre;
+  $('cnum').textContent = 'Étape ' + (step + 1) + ' sur ' + cook.etapes.length;
+  $('ctext').textContent = s;
+  $('mins').value = (s.match(/(\d+)\s*min/) || [0, 5])[1];
+  $('clock').textContent = '';
+  $('prev').disabled = step === 0;
+  $('next').textContent = step === cook.etapes.length - 1 ? 'Terminer' : 'Étape suivante';
+}
+async function start(r) {
+  cook = r; step = 0; draw();
+  $('cook').hidden = false;
+  try { lock = await navigator.wakeLock.request('screen'); } catch (e) {}
+}
+function quit() { stopTimer(); $('cook').hidden = true; if (lock) lock.release(); lock = null; }
+$('quit').onclick = quit;
+$('prev').onclick = () => { step--; draw(); };
+$('next').onclick = () => { if (step === cook.etapes.length - 1) return quit(); step++; draw(); };
+function beep() {
+  for (let n = 0; n < 4; n++) {
+    const o = audio.createOscillator();
+    o.connect(audio.destination);
+    o.start(audio.currentTime + n * .5);
+    o.stop(audio.currentTime + n * .5 + .25);
+  }
+}
+$('go').onclick = () => {
+  stopTimer();
+  try { audio ||= new AudioContext(); audio.resume(); } catch (e) {}
+  endAt = Date.now() + Number($('mins').value) * 60000;
+  const run = () => {
+    const s = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
+    $('clock').textContent = s ? Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') : 'C’est prêt !';
+    if (!s) { stopTimer(); if (audio) beep(); }
+  };
+  run();
+  tick = setInterval(run, 500);
+};
+$('all').onclick = () => suggest(null);
 $('quick').onclick = () => suggest(15);
 async function load() {
   const { data, error } = await db.from('stock').select('*, produits(nom)')
